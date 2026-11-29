@@ -26,11 +26,6 @@ public final class DiscordlinkConfig {
 
 	/** Discord bot token, used for the incoming (Discord -> Minecraft) direction. */
 	public String botToken = "";
-	/**
-	 * Webhook URL of the channel to write to. Optional: when empty, messages are sent
-	 * as the bot itself, which means the bot needs write access to {@link #channelId}.
-	 */
-	public String webhookUrl = "";
 	/** Channel id that is bridged in both directions. */
 	public String channelId = "";
 	/** Discord user ids that may run server console commands. */
@@ -50,7 +45,7 @@ public final class DiscordlinkConfig {
 	public boolean echoDiscordChat = true;
 	/** Use the in-game player name (and head) as the Discord webhook author. */
 	public boolean usePlayerNames = true;
-	/** Use the player's skin head as the Discord webhook avatar. Requires a webhook. */
+	/** Use the player's skin head as the Discord webhook avatar. */
 	public boolean usePlayerAvatars = true;
 	/**
 	 * Skin api used to render the avatar. {player} is replaced with the (url encoded) player name and
@@ -134,9 +129,6 @@ public final class DiscordlinkConfig {
 	private DiscordlinkConfig sanitized() {
 		if (botToken == null) {
 			botToken = "";
-		}
-		if (webhookUrl == null) {
-			webhookUrl = "";
 		}
 		if (channelId == null) {
 			channelId = "";

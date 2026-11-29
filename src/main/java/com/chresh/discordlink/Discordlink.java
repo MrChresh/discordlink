@@ -164,12 +164,11 @@ public final class Discordlink implements ModInitializer {
 		source.sendSuccess(() -> Component.literal("Config: " + DiscordlinkConfig.path()), false);
 		source.sendSuccess(() -> Component.literal("Channel: "
 				+ (config.channelId.isBlank() ? "not set" : config.channelId)), false);
-		source.sendSuccess(() -> Component.literal("Webhook: "
-				+ (config.webhookUrl.isBlank() ? "not set, sending as the bot" : "configured")), false);
+		source.sendSuccess(() -> Component.literal("Outbound: " + bridge.webhookState()), false);
 		source.sendSuccess(() -> Component.literal("Allowed IDs: "
 				+ (config.allowedUserIds.isEmpty() ? "none" : String.join(", ", config.allowedUserIds))), false);
 		source.sendSuccess(() -> Component.literal("Avatars: "
-				+ (config.usePlayerAvatars && !config.webhookUrl.isBlank() ? config.avatarApi : "disabled")), false);
+				+ (config.usePlayerAvatars ? config.avatarApi : "disabled")), false);
 
 		Component state = bridge.isConnected()
 				? Component.literal("connected").withStyle(ChatFormatting.GREEN)

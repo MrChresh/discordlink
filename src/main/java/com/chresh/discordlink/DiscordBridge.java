@@ -2,21 +2,24 @@ package com.chresh.discordlink;
 
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.JDABuilder;
-import net.dv8tion.jda.api.entities.IncomingWebhookClient;
+import net.dv8tion.jda.api.entities.Icon;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.User;
+import net.dv8tion.jda.api.entities.Webhook;
 import net.dv8tion.jda.api.entities.WebhookClient;
-import net.dv8tion.jda.api.entities.channel.ChannelType;
+import net.dv8tion.jda.api.entities.WebhookType;
 import net.dv8tion.jda.api.entities.channel.concrete.TextChannel;
-import net.dv8tion.jda.api.entities.channel.middleman.MessageChannel;
 import net.dv8tion.jda.api.entities.channel.unions.MessageChannelUnion;
 import net.dv8tion.jda.api.events.message.MessageReceivedEvent;
 import net.dv8tion.jda.api.events.session.ReadyEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.requests.restaction.WebhookAction;
 import net.dv8tion.jda.api.utils.cache.CacheFlag;
 import net.minecraft.server.MinecraftServer;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -25,18 +28,23 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 /**
- * Owns the Discord connection: sends messages out through a webhook (or through the bot
- * itself when no webhook is configured) and forwards messages from the configured channel
- * back into the game.
+ * Owns the Discord connection: sends messages out through a webhook that the bot creates and
+ * reuses in the bridged channel, and forwards messages from that channel back into the game.
+ * Without permission to manage webhooks the bot falls back to posting as itself.
  */
 public final class DiscordBridge {
 	private static final Set<Message.MentionType> NO_MENTIONS = EnumSet.noneOf(Message.MentionType.class);
+	/** Name the bridge's own webhook is created with and recognised by. */
+	private static final String WEBHOOK_NAME = "Minecraft";
+	/** Used as the webhook's default avatar, for messages without a player attached. */
+	private static final String MOD_ICON = "/assets/discordlink/icon.png";
 
 	private final Discordlink mod;
 
 	private JDA jda;
-	private volatile IncomingWebhookClient webhook;
-	private volatile MessageChannel fallbackChannel;
+	private volatile WebhookClient<Message> webhook;
+	private volatile TextChannel channel;
+	private volatile String webhookState = "not connected";
 
 	private final LinkedBlockingQueue<Outbound> outbound = new LinkedBlockingQueue<>();
 	private Thread senderThread;
@@ -109,7 +117,8 @@ public final class DiscordBridge {
 		JDA current = this.jda;
 		this.jda = null;
 		this.webhook = null;
-		this.fallbackChannel = null;
+		this.channel = null;
+		this.webhookState = "not connected";
 		if (current != null) {
 			current.shutdown();
 			mod.getLogger().info("Disconnected from Discord.");
@@ -168,15 +177,10 @@ public final class DiscordBridge {
 	}
 
 	private void deliver(Outbound message) {
-		JDA api = this.jda;
-		if (api == null) {
-			return;
-		}
-
-		IncomingWebhookClient hook = this.webhook;
+		WebhookClient<Message> hook = this.webhook;
 		if (hook != null) {
 			var action = hook.sendMessage(message.text())
-					.setUsername(message.authorName() != null ? message.authorName() : "Minecraft")
+					.setUsername(message.authorName() != null ? message.authorName() : WEBHOOK_NAME)
 					.setAllowedMentions(NO_MENTIONS);
 			if (message.avatarUrl() != null) {
 				action = action.setAvatarUrl(message.avatarUrl());
@@ -185,32 +189,98 @@ public final class DiscordBridge {
 			return;
 		}
 
-		MessageChannel channel = resolveFallbackChannel(api);
-		if (channel == null) {
-			mod.getLogger().warn("No webhook configured and the bot cannot see channel {}. "
-					+ "Add a webhook to that channel or give the bot write access.", mod.config().channelId);
+		TextChannel target = this.channel;
+		if (target == null) {
 			return;
 		}
-		channel.sendMessage(message.text()).setAllowedMentions(NO_MENTIONS)
+		target.sendMessage(message.text()).setAllowedMentions(NO_MENTIONS)
 				.queue(null, error -> mod.getLogger().warn("Discord send failed: {}", error.toString()));
 	}
 
-	private MessageChannel resolveFallbackChannel(JDA api) {
-		MessageChannel cached = this.fallbackChannel;
+	/**
+	 * Finds the channel that is bridged. Guilds and their channels are part of the startup
+	 * payload, so this works without enabling any additional intent.
+	 */
+	private TextChannel resolveChannel(JDA api) {
+		TextChannel cached = this.channel;
 		if (cached != null) {
 			return cached;
 		}
 
 		try {
-			var channel = api.getGuildChannelById(ChannelType.TEXT, mod.config().channelId);
-			if (channel instanceof TextChannel text) {
-				this.fallbackChannel = text;
-				return text;
+			TextChannel found = api.getTextChannelById(mod.config().channelId);
+			if (found != null) {
+				this.channel = found;
 			}
+			return found;
 		} catch (RuntimeException e) {
 			mod.getLogger().debug("Could not resolve channel {}", mod.config().channelId, e);
+			return null;
 		}
-		return null;
+	}
+
+	/**
+	 * Reuses the bridge's webhook when it already exists and creates it otherwise, so nothing
+	 * has to be set up in Discord by hand.
+	 */
+	private void prepareWebhook(JDA api, TextChannel target) {
+		target.retrieveWebhooks().queue(existing -> {
+			for (Webhook hook : existing) {
+				if (hook.getType() == WebhookType.INCOMING && WEBHOOK_NAME.equals(hook.getName())) {
+					useWebhook(api, hook, "reusing the existing");
+					return;
+				}
+			}
+			createWebhook(api, target);
+		}, error -> fallBackToBotMessages(target, "could not list the webhooks", error));
+	}
+
+	private void createWebhook(JDA api, TextChannel target) {
+		WebhookAction action = target.createWebhook(WEBHOOK_NAME);
+		Icon icon = modIcon();
+		if (icon != null) {
+			action = action.setAvatar(icon);
+		}
+
+		action.reason("Created by the DiscordLink mod").queue(hook -> useWebhook(api, hook, "created a new"),
+				error -> fallBackToBotMessages(target, "could not create a webhook", error));
+	}
+
+	private void useWebhook(JDA api, Webhook hook, String description) {
+		try {
+			this.webhook = WebhookClient.createClient(api, hook.getUrl());
+			this.webhookState = "webhook " + hook.getId() + ", managed by the bot";
+			mod.getLogger().info("{} webhook {} in #{} - outbound messages are sent through it.",
+					description, hook.getId(), hook.getChannel().getName());
+		} catch (RuntimeException e) {
+			fallBackToBotMessages(hook.getChannel().asTextChannel(), "could not use webhook " + hook.getId(), e);
+		}
+	}
+
+	private void fallBackToBotMessages(TextChannel target, String what, Throwable error) {
+		this.webhook = null;
+		this.webhookState = "sending as the bot: " + what;
+		mod.getLogger().warn("{} in #{}: {}. Give the bot the 'Manage Webhooks' permission to get per player "
+				+ "names and heads, otherwise messages are posted as the bot itself.", what, target.getName(),
+				error.toString());
+	}
+
+	/** The mod icon, used as the default avatar of the bridge's webhook. */
+	private Icon modIcon() {
+		try (InputStream icon = DiscordBridge.class.getResourceAsStream(MOD_ICON)) {
+			if (icon == null) {
+				return null;
+			}
+			return Icon.from(icon.readAllBytes());
+		} catch (IOException | RuntimeException e) {
+			mod.getLogger().debug("Could not read the mod icon for the webhook avatar", e);
+			return null;
+		}
+	}
+
+	/** How outbound messages are currently posted, for the status command. */
+	public String webhookState() {
+		return webhookState;
 	}
 
 	private static List<String> split(String text, int limit) {
@@ -233,17 +303,17 @@ public final class DiscordBridge {
 	private final class InboundListener extends ListenerAdapter {
 		@Override
 		public void onReady(ReadyEvent event) {
-			DiscordlinkConfig config = mod.config();
-			if (!config.webhookUrl.isBlank()) {
-				try {
-					webhook = WebhookClient.createClient(event.getJDA(), config.webhookUrl);
-					mod.getLogger().info("Outbound messages will be written through a webhook.");
-				} catch (RuntimeException e) {
-					webhook = null;
-					mod.getLogger().error("The configured webhook could not be used, sending as the bot instead.", e);
-				}
+			JDA api = event.getJDA();
+			mod.getLogger().info("Discord connected as {}.", api.getSelfUser().getName());
+
+			TextChannel target = resolveChannel(api);
+			if (target == null) {
+				webhookState = "channel " + mod.config().channelId + " is not visible to the bot";
+				mod.getLogger().warn("The bot cannot read channel {}. Invite the bot to the server and allow it to "
+						+ "view that channel.", mod.config().channelId);
+				return;
 			}
-			mod.getLogger().info("Discord connected as {}.", event.getJDA().getSelfUser().getName());
+			prepareWebhook(api, target);
 		}
 
 		@Override
