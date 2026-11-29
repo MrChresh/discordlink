@@ -7,6 +7,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +19,10 @@ import java.util.List;
  */
 public final class DiscordlinkConfig {
 	public static final String FILE_NAME = "discordlink.json";
+	/** Default skin api used to render player heads. */
+	public static final String DEFAULT_AVATAR_API = "https://mc-heads.net/avatar/{player}/{size}";
+	/** Discord renders webhook avatars small, so a modest size is enough. */
+	private static final int AVATAR_SIZE = 128;
 
 	/** Discord bot token, used for the incoming (Discord -> Minecraft) direction. */
 	public String botToken = "";
@@ -45,6 +50,13 @@ public final class DiscordlinkConfig {
 	public boolean echoDiscordChat = true;
 	/** Use the in-game player name (and head) as the Discord webhook author. */
 	public boolean usePlayerNames = true;
+	/** Use the player's skin head as the Discord webhook avatar. Requires a webhook. */
+	public boolean usePlayerAvatars = true;
+	/**
+	 * Skin api used to render the avatar. {player} is replaced with the (url encoded) player name and
+		 * {size} with the requested size. Works with mc-heads.net, minotar.net and similar services.
+	 */
+	public String avatarApi = "https://mc-heads.net/avatar/{player}/{size}";
 	/** Reply in Discord with the output of commands that were run from Discord. */
 	public boolean showCommandOutput = true;
 	/** Prefix that marks a Discord message as a server console command. */
@@ -102,6 +114,23 @@ public final class DiscordlinkConfig {
 		return Math.min(2000, Math.max(100, maxMessageLength));
 	}
 
+	/**
+	 * Builds the avatar url of a player through the configured skin api, or null when the
+	 * avatars are disabled or the api is not usable.
+	 */
+	public String avatarUrl(String playerName) {
+		if (!usePlayerAvatars || avatarApi == null || avatarApi.isBlank()) {
+			return null;
+		}
+		if (playerName == null || playerName.isBlank()) {
+			return null;
+		}
+
+		String encoded = URLEncoder.encode(playerName.trim(), StandardCharsets.UTF_8).replace("+", "%20");
+		String url = avatarApi.replace("{player}", encoded).replace("{size}", Integer.toString(AVATAR_SIZE));
+		return url.startsWith("https://") || url.startsWith("http://") ? url : null;
+	}
+
 	private DiscordlinkConfig sanitized() {
 		if (botToken == null) {
 			botToken = "";
@@ -117,6 +146,9 @@ public final class DiscordlinkConfig {
 		}
 		if (commandPrefix == null || commandPrefix.isBlank()) {
 			commandPrefix = "!";
+		}
+		if (avatarApi == null || avatarApi.isBlank()) {
+			avatarApi = DEFAULT_AVATAR_API;
 		}
 		return this;
 	}

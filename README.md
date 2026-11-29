@@ -67,6 +67,8 @@ The config file is created automatically on the first start at `config/discordli
   "forwardOtherGameMessages": true,
   "echoDiscordChat": true,
   "usePlayerNames": true,
+  "usePlayerAvatars": true,
+  "avatarApi": "https://mc-heads.net/avatar/{player}/{size}",
   "showCommandOutput": true,
   "commandPrefix": "!",
   "maxMessageLength": 1800
@@ -85,7 +87,9 @@ The config file is created automatically on the first start at `config/discordli
 | `forwardAdvancements` | Advancement announcements. |
 | `forwardOtherGameMessages` | Everything else that appears in chat. |
 | `echoDiscordChat` | Print Discord messages in game as `[Discord] <name> message`. |
-| `usePlayerNames` | Use the player name and skin as the webhook author/avatar. |
+| `usePlayerNames` | Use the player name as the webhook author. |
+| `usePlayerAvatars` | Use the player's skin head as the webhook avatar. Needs a webhook. |
+| `avatarApi` | Skin api used for the head. `{player}` is the url-encoded name, `{size}` the pixel size. |
 | `showCommandOutput` | Reply in Discord with the output of commands run from Discord. |
 | `commandPrefix` | Prefix that turns a Discord message into a console command. |
 | `maxMessageLength` | Long messages are split at this length (clamped to 100–2000). |
@@ -130,8 +134,9 @@ the channel as a code block.
   connection never stalls the server.
 - `@everyone`, role and user pings from Discord are not rendered as in-game pings, and Minecraft-side mentions
   are not pinged in Discord.
-- Player avatars come from `https://crafatar.com/avatars/<uuid>`; no skin data is read from the server.
-
+- Avatars are rendered by a public skin api (`mc-heads.net` by default, `minotar.net` works as well) and only
+  apply when a `webhookUrl` is configured — messages sent as the bot itself always show the bot's avatar.
+  Set `usePlayerAvatars` to `false` to turn them off, or point `avatarApi` at a service you prefer.
 ## License
 
 CC0-1.0 — see [LICENSE](LICENSE).

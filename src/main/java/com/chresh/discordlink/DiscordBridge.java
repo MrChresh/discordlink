@@ -139,7 +139,7 @@ public final class DiscordBridge {
 
 		DiscordlinkConfig config = mod.config();
 		String name = config.usePlayerNames && playerName != null ? playerName : null;
-		String avatar = config.usePlayerNames && playerAvatarUrl != null ? playerAvatarUrl : null;
+		String avatar = playerName != null && config.usePlayerAvatars ? playerAvatarUrl : null;
 
 		for (String part : split(clean, config.messageLimit())) {
 			outbound.add(new Outbound(part, name, avatar));

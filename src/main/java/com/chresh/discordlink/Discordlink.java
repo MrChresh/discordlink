@@ -49,7 +49,7 @@ public final class Discordlink implements ModInitializer {
 				return;
 			}
 			String text = TextUtil.toPlainText(parameters.decorate(message.decoratedContent()));
-			bridge.send(text, sender.getGameProfile().getName(), avatarOf(sender));
+			bridge.send(text, sender.getGameProfile().getName(), config.avatarUrl(sender.getGameProfile().getName()));
 		});
 
 		ServerMessageEvents.COMMAND_MESSAGE.register((message, source, parameters) -> {
@@ -57,7 +57,8 @@ public final class Discordlink implements ModInitializer {
 				return;
 			}
 			String text = TextUtil.toPlainText(parameters.decorate(message.decoratedContent()));
-			bridge.send(text, source.getTextName(), null);
+			String name = source.getTextName();
+			bridge.send(text, "Server".equals(name) ? null : name, config.avatarUrl(name));
 		});
 
 		// Everything the server prints into chat funnels through PlayerList#broadcastSystemMessage,
@@ -66,7 +67,8 @@ public final class Discordlink implements ModInitializer {
 			if (overlay || !shouldForward(translationKey(message))) {
 				return;
 			}
-			bridge.send(TextUtil.toPlainText(message), actorOf(message), null);
+			String actor = actorOf(message);
+			bridge.send(TextUtil.toPlainText(message), actor, config.avatarUrl(profileNameOf(actor)));
 		});
 
 		CommandRegistrationCallback.EVENT.register(this::registerCommand);
@@ -166,6 +168,8 @@ public final class Discordlink implements ModInitializer {
 				+ (config.webhookUrl.isBlank() ? "not set, sending as the bot" : "configured")), false);
 		source.sendSuccess(() -> Component.literal("Allowed IDs: "
 				+ (config.allowedUserIds.isEmpty() ? "none" : String.join(", ", config.allowedUserIds))), false);
+		source.sendSuccess(() -> Component.literal("Avatars: "
+				+ (config.usePlayerAvatars && !config.webhookUrl.isBlank() ? config.avatarApi : "disabled")), false);
 
 		Component state = bridge.isConnected()
 				? Component.literal("connected").withStyle(ChatFormatting.GREEN)
@@ -270,8 +274,26 @@ public final class Discordlink implements ModInitializer {
 		return null;
 	}
 
-	private static String avatarOf(ServerPlayer player) {
-		return "https://crafatar.com/avatars/" + player.getUUID() + "?overlay&size=128";
+	/**
+	 * Resolves the online profile a display name belongs to, so the skin api receives the real
+	 * username even when a message was decorated with a nickname or prefix.
+	 */
+	private String profileNameOf(String displayName) {
+		MinecraftServer server = this.server;
+		if (server == null || displayName == null || displayName.isBlank()) {
+			return displayName;
+		}
+
+		ServerPlayer player = server.getPlayerList().getPlayerByName(displayName);
+		if (player != null) {
+			return player.getGameProfile().getName();
+		}
+		for (ServerPlayer online : server.getPlayerList().getPlayers()) {
+			if (online.getDisplayName().getString().equals(displayName)) {
+				return online.getGameProfile().getName();
+			}
+		}
+		return displayName;
 	}
 
 	public DiscordlinkConfig config() {
