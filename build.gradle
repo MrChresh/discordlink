@@ -1,0 +1,106 @@
+plugins {
+	id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+	id 'maven-publish'
+}
+
+repositories {
+	// Add repositories to retrieve artifacts from in here.
+	// You should only use this when depending on other mods because
+	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
+	// See https://docs.gradle.org/current/userguide/declaring_repositories.html
+	// for more information about repositories.
+}
+
+loom {
+	mods {
+		"discordlink" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+// Third-party libraries that are shipped inside the mod jar (jar-in-jar).
+configurations {
+	create("nestedLibrary") {
+		canBeResolved = true
+		canBeConsumed = false
+		// slf4j is provided by the server, opus-java is only needed for voice, and JDA 5
+		// uses Jackson rather than gson - gson must not shadow the one Minecraft ships with.
+		exclude group: 'org.slf4j'
+		exclude group: 'club.minnced'
+		exclude group: 'com.google.code.gson'
+	}
+}
+
+dependencies {
+	// To change the versions see the gradle.properties file
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	mappings loom.officialMojangMappings()
+	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API. This is technically optional, but you probably want it anyway.
+	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	implementation "net.dv8tion:JDA:${project.jda_version}"
+	nestedLibrary "net.dv8tion:JDA:${project.jda_version}"
+}
+
+// Nest the Discord library together with its transitive dependencies into META-INF/jars.
+// Loom's own `include` is not transitive, so every artifact of the resolved graph is added explicitly.
+afterEvaluate {
+	configurations.nestedLibrary.incoming.resolutionResult.allDependencies
+			.findAll { it instanceof org.gradle.api.artifacts.result.ResolvedDependencyResult }
+			.each { dep ->
+				def selected = dep.selected.moduleVersion
+				dependencies.add("include", "${selected.group}:${selected.name}:${selected.version}")
+			}
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 17
+}
+
+java {
+	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
+	// if it is present.
+	// If you remove this line, sources will not be generated.
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_17
+	targetCompatibility = JavaVersion.VERSION_17
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName"}
+	}
+}
+
+// configure the maven publication
+publishing {
+	publications {
+		create("mavenJava", MavenPublication) {
+			from components.java
+		}
+	}
+
+	// See https://docs.gradle.org/current/userguide/publishing_maven.html for information on how to set up publishing.
+	repositories {
+		// Add repositories to publish to here.
+		// Notice: This block does NOT have the same function as the block in the top level.
+		// The repositories here will be used for publishing your artifact, not for
+		// retrieving dependencies.
+	}
+}
